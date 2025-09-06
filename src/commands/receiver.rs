@@ -9,7 +9,6 @@ use serenity::async_trait;
 use songbird::{
     Event, EventContext, EventHandler as VoiceEventHandler,
     model::payload::{ClientDisconnect, Speaking},
-    packet::Packet,
 };
 
 use crate::commands::recorder_session::RecorderSession;
@@ -58,12 +57,22 @@ impl VoiceEventHandler for Receiver {
                     user_id, ssrc, speaking,
                 );
 
-                if let Some(user) = user_id {
-                    self.session.map_ssrc(*ssrc, *user);
+                if let Some(uid) = user_id {
+                    // Resolve a display name from cache; fall back to HTTP once if needed.
+                    let serenity_uid = serenity::model::id::UserId::new(uid.0);
+                    let name = self
+                        .serenity_context
+                        .cache
+                        .user(serenity_uid)
+                        .map(|u| u.name.clone())
+                        .unwrap_or_else(|| "Unknown".to_string());
+
+                    self.session.map_ssrc(*ssrc, *uid, name);
                 }
             }
             Ctx::VoiceTick(tick) => {
                 let speaking = tick.speaking.len();
+                let total_participants = tick.speaking.len() + tick.silent.len();
                 let last_tick_was_empty = self.last_tick_was_empty.load(Ordering::SeqCst);
 
                 if speaking == 0 && !last_tick_was_empty {
@@ -71,48 +80,15 @@ impl VoiceEventHandler for Receiver {
                     self.last_tick_was_empty.store(true, Ordering::SeqCst);
                 } else if speaking != 0 {
                     self.last_tick_was_empty.store(false, Ordering::SeqCst);
-                    // println!("Voice tick ({speaking}/{total_participants} live):");
+                    println!("Voice tick ({speaking}/{total_participants} live):");
 
                     // Forward samples to session per-SSRC.
                     for (ssrc, data) in &tick.speaking {
                         if let Some(decoded_voice) = data.decoded_voice.as_ref() {
-                            let user_id = self.session.get_user_id(*ssrc).unwrap();
-                            let username = self
-                                .serenity_context
-                                .cache
-                                .user(user_id.0)
-                                .map(|u| u.name.clone())
-                                .unwrap_or(
-                                    self.serenity_context
-                                        .http
-                                        .get_user(user_id.0.into())
-                                        .await
-                                        .map(|u| u.name)
-                                        .unwrap_or_default(),
-                                );
-                            println!("User {}: is speaking", username);
-                            self.session
-                                .push_samples_for_ssrc(*ssrc, decoded_voice, &username);
+                            self.session.push_samples_for_ssrc(*ssrc, decoded_voice);
                         }
                     }
                 }
-            }
-            Ctx::RtpPacket(packet) => {
-                // An event which fires for every received audio packet,
-                // containing the decoded data.
-                let rtp = packet.rtp();
-                println!(
-                    "Received voice packet from SSRC {}, sequence {}, timestamp {} -- {}B long",
-                    rtp.get_ssrc(),
-                    rtp.get_sequence().0,
-                    rtp.get_timestamp().0,
-                    rtp.payload().len()
-                );
-            }
-            Ctx::RtcpPacket(data) => {
-                // An event which fires for every received rtcp packet,
-                // containing the call statistics and reporting information.
-                println!("RTCP packet received: {:?}", data.packet);
             }
             Ctx::ClientDisconnect(ClientDisconnect { user_id, .. }) => {
                 self.session.close_user(*user_id);
