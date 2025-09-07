@@ -65,12 +65,21 @@ impl VoiceEventHandler for Receiver {
                         .cache
                         .user(serenity_uid)
                         .map(|u| u.name.clone())
-                        .unwrap_or_else(|| "Unknown".to_string());
+                        .unwrap_or(
+                            self.serenity_context
+                                .http
+                                .get_user(serenity_uid)
+                                .await
+                                .map(|u| u.name.clone())
+                                .unwrap_or_default(),
+                        );
 
                     self.session.map_ssrc(*ssrc, *uid, name);
                 }
             }
             Ctx::VoiceTick(tick) => {
+                // Rotate user files that have been silent too long.
+                self.session.on_tick();
                 let speaking = tick.speaking.len();
                 let total_participants = tick.speaking.len() + tick.silent.len();
                 let last_tick_was_empty = self.last_tick_was_empty.load(Ordering::SeqCst);

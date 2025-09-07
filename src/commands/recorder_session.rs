@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{path::Path, path::PathBuf, sync::Arc};
 
 use dashmap::DashMap;
@@ -42,6 +44,8 @@ pub struct RecorderSession {
     main_sink: Option<Arc<dyn SampleSink>>,
     sample_rate: u32,
     channels: u16,
+    last_activity: DashMap<UserId, Instant>,
+    silence_timeout_ms: AtomicU64,
     sink_factory: Arc<dyn SampleSinkFactory>,
 }
 
@@ -76,6 +80,9 @@ impl RecorderSession {
             main_sink,
             sample_rate,
             channels,
+            last_activity: DashMap::new(),
+            // Default 1 seconds; configurable via set_silence_timeout.
+            silence_timeout_ms: AtomicU64::new(1_000),
             sink_factory,
         }
     }
@@ -120,8 +127,38 @@ impl RecorderSession {
         // Resolve SSRC -> UserId; if unknown (mapping not arrived yet), skip this chunk.
         self.push_samples_to_main(samples);
         if let Some(entry) = self.ssrc_to_user.get(&ssrc) {
+            // Update last activity for silence tracking.
+            self.last_activity.insert(entry.id, Instant::now());
             let sink = self.get_or_create_track(&entry.id, &entry.name);
             sink.send(samples);
+        }
+    }
+
+    /// Set the silence timeout; when no packets are received for this duration, a user's
+    /// current sink/file will be closed. On next packet, a new file will be opened.
+    pub fn set_silence_timeout(&self, dur: Duration) {
+        self.silence_timeout_ms
+            .store(dur.as_millis() as u64, Ordering::SeqCst);
+    }
+
+    /// Should be called periodically (e.g., once per VoiceTick) to rotate files for users
+    /// who have been silent longer than the configured timeout.
+    pub fn on_tick(&self) {
+        let timeout = Duration::from_millis(self.silence_timeout_ms.load(Ordering::SeqCst));
+        if timeout.is_zero() {
+            return;
+        }
+        let now = Instant::now();
+        let mut to_close: Vec<UserId> = Vec::new();
+        for entry in self.last_activity.iter() {
+            let last = *entry.value();
+            if now.duration_since(last) >= timeout {
+                to_close.push(*entry.key());
+            }
+        }
+        for uid in to_close {
+            self.close_user(uid);
+            let _ = self.last_activity.remove(&uid);
         }
     }
 
@@ -166,10 +203,14 @@ impl SampleSinkFactory for WavSinkFactory {
         sample_rate: u32,
         channels: u16,
     ) -> Arc<dyn SampleSink> {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         let filename = if username.is_empty() {
-            format!("user_{}.wav", user.0)
+            format!("user_{}_{}.wav", user.0, ts)
         } else {
-            format!("user_{}_{}.wav", user.0, sanitize(username))
+            format!("user_{}_{}_{}.wav", user.0, sanitize(username), ts)
         };
         let path = root_dir.join(filename);
         ThreadedWavSink::new(path, sample_rate, channels)
