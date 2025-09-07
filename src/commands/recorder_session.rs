@@ -136,10 +136,10 @@ impl RecorderSession {
 
     /// Set the silence timeout; when no packets are received for this duration, a user's
     /// current sink/file will be closed. On next packet, a new file will be opened.
-    pub fn set_silence_timeout(&self, dur: Duration) {
-        self.silence_timeout_ms
-            .store(dur.as_millis() as u64, Ordering::SeqCst);
-    }
+    // pub fn set_silence_timeout(&self, dur: Duration) {
+    //     self.silence_timeout_ms
+    //         .store(dur.as_millis() as u64, Ordering::SeqCst);
+    // }
 
     /// Should be called periodically (e.g., once per VoiceTick) to rotate files for users
     /// who have been silent longer than the configured timeout.
@@ -228,7 +228,7 @@ impl SampleSinkFactory for WavSinkFactory {
 }
 
 enum Msg {
-    Data(Vec<i16>),
+    Data(Box<[i16]>),
     Close,
 }
 
@@ -258,10 +258,7 @@ impl ThreadedWavSink {
                     Msg::Close => break,
                 }
             }
-            println!("Finalizing ... {}", display_path);
-            let _ = writer.flush();
-            let _ = writer.finalize();
-            println!("Finalized {}", display_path);
+            tracing::info!("Finalizing ... {}", display_path);
         });
         Arc::new(ThreadedWavSink { tx })
     }
@@ -269,7 +266,7 @@ impl ThreadedWavSink {
 
 impl SampleSink for ThreadedWavSink {
     fn send(&self, samples: &[i16]) {
-        let _ = self.tx.send(Msg::Data(samples.to_vec()));
+        let _ = self.tx.send(Msg::Data(samples.into()));
     }
 
     fn close(&self) {

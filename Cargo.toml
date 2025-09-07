@@ -4,6 +4,7 @@ name = "seeking"
 version = "0.1.0"
 
 [dependencies]
+async-openai = "0.29.3"
 dashmap = "6.1.0"
 hound = "3.5.1"
 poise = "0.6.1"
@@ -11,6 +12,7 @@ serde = {version = "1.0.219", features = ["derive"]}
 serde_yaml = "0.9.34"
 serenity = {version = "0.12.4", features = ["client", "standard_framework", "voice"]}
 songbird = {version = "0.5.0", default-features = true, features = ["receive"]}
+surrealdb = {version = "2", default-features = true, features = ["kv-mem"]}
 symphonia = {version = "0.5.4", features = ["mp3", "wav", "pcm"]}
 thiserror = "2.0.16"
 tokio = {version = "1.47.1", features = ["macros", "rt-multi-thread"]}
@@ -19,4 +21,4 @@ tracing-futures = "0.2.5"
 tracing-subscriber = "0.3.20"
 
 [dev-dependencies]
-mockall = "0.12"
+mockall = "0.13"

@@ -6,6 +6,12 @@ pub use error::{Error, Result};
 #[derive(Debug, Deserialize)]
 pub struct AppConfig {
     pub discord_token: String,
+    pub openai: OpenAIConfig,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OpenAIConfig {
+    pub api_key: String,
 }
 
 impl AppConfig {

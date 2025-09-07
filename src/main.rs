@@ -1,6 +1,8 @@
 mod commands;
 mod config;
+mod db;
 mod error;
+mod transcriber;
 use error::Result;
 
 use poise::serenity_prelude as serenity;
@@ -23,7 +25,7 @@ struct Handler;
 #[async_trait]
 impl EventHandler for Handler {
     async fn ready(&self, _: serenity::Context, ready: Ready) {
-        println!("{} is connected!", ready.user.name);
+        tracing::info!("{} is connected!", ready.user.name);
     }
 }
 #[tokio::main]
@@ -47,13 +49,14 @@ async fn main() -> Result<()> {
         .setup(|ctx, _ready, framework| {
             Box::pin(async move {
                 poise::builtins::register_globally(ctx, &framework.options().commands).await?;
-                Ok(commands::Data::new())
+                Ok(commands::Data::new(db::Database::new().await?))
             })
         })
         .build();
 
     let intents = GatewayIntents::GUILD_MESSAGES
         | GatewayIntents::MESSAGE_CONTENT
+        | GatewayIntents::GUILD_VOICE_STATES
         | GatewayIntents::non_privileged();
 
     // Configure Songbird to decode incoming voice packets as mono 48k PCM i16.
@@ -69,7 +72,7 @@ async fn main() -> Result<()> {
         .await
         .expect("Err creating client");
 
-    let _ = client.start().await?;
+    client.start().await?;
 
     Ok(())
 }

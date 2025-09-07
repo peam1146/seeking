@@ -8,6 +8,7 @@ use poise::serenity_prelude as serenity;
 use serenity::async_trait;
 use songbird::{
     Event, EventContext, EventHandler as VoiceEventHandler,
+    events::context_data::DisconnectData,
     model::payload::{ClientDisconnect, Speaking},
 };
 
@@ -52,9 +53,11 @@ impl VoiceEventHandler for Receiver {
                 // SSRCs and map the SSRC to the User ID and maintain this state.
                 // Using this map, you can map the `ssrc` in `voice_packet`
                 // to the user ID and handle their audio packets separately.
-                println!(
+                tracing::info!(
                     "Speaking state update: user {:?} has SSRC {:?}, using {:?}",
-                    user_id, ssrc, speaking,
+                    user_id,
+                    ssrc,
+                    speaking,
                 );
 
                 if let Some(uid) = user_id {
@@ -85,11 +88,11 @@ impl VoiceEventHandler for Receiver {
                 let last_tick_was_empty = self.last_tick_was_empty.load(Ordering::SeqCst);
 
                 if speaking == 0 && !last_tick_was_empty {
-                    println!("No speakers");
+                    tracing::info!("No speakers");
                     self.last_tick_was_empty.store(true, Ordering::SeqCst);
                 } else if speaking != 0 {
                     self.last_tick_was_empty.store(false, Ordering::SeqCst);
-                    println!("Voice tick ({speaking}/{total_participants} live):");
+                    tracing::info!("Voice tick ({speaking}/{total_participants} live):");
 
                     // Forward samples to session per-SSRC.
                     for (ssrc, data) in &tick.speaking {
@@ -101,6 +104,9 @@ impl VoiceEventHandler for Receiver {
             }
             Ctx::ClientDisconnect(ClientDisconnect { user_id, .. }) => {
                 self.session.close_user(*user_id);
+            }
+            Ctx::DriverDisconnect(DisconnectData { .. }) => {
+                self.session.close_all();
             }
             _ => {
                 // We won't be registering this struct for any more event classes.

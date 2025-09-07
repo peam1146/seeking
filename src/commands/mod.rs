@@ -17,14 +17,18 @@ use serenity::prelude::Mentionable;
 use serenity::model::id::GuildId;
 use songbird::CoreEvent;
 
+use crate::db;
+
 pub struct Data {
     recorder_sessions: DashMap<GuildId, Arc<recorder_session::RecorderSession>>,
+    db: db::Database,
 }
 
 impl Data {
-    pub fn new() -> Self {
+    pub fn new(db: db::Database) -> Self {
         Self {
             recorder_sessions: DashMap::new(),
+            db,
         }
     }
 }
@@ -149,6 +153,6 @@ pub async fn ping(ctx: PoiseContext<'_>) -> PoiseResult<()> {
 /// Checks that a message successfully sent; if not, then logs why to stdout.
 fn check_msg<'a>(result: std::result::Result<poise::ReplyHandle<'a>, serenity::Error>) {
     if let Err(why) = result {
-        println!("Error sending message: {:?}", why);
+        tracing::error!("Error sending message: {:?}", why);
     }
 }

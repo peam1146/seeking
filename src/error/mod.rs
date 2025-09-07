@@ -11,4 +11,10 @@ pub enum Error {
 
     #[error("serenity error: {0}")]
     SerenityError(#[from] serenity::Error),
+
+    #[error("surrealdb error: {0}")]
+    Surreal(#[from] surrealdb::Error),
+
+    #[error("openai error: {0}")]
+    OpenAI(#[from] async_openai::error::OpenAIError),
 }
