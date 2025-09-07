@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use std::{path::PathBuf, thread};
+use std::thread;
+use std::time::Instant;
 
 use crate::commands::ClosedChunk;
 use crate::db::{self, Transcript};
@@ -13,16 +13,30 @@ enum Msg {
     Shutdown,
 }
 
-/// A minimal trait to allow storing transcripts; implemented for the real Database
-#[async_trait::async_trait]
 pub trait TranscriptStore: Send + Sync + 'static {
     async fn store_transcript(&self, data: Transcript) -> Result<()>;
 }
 
-#[async_trait::async_trait]
 impl TranscriptStore for db::Database {
     async fn store_transcript(&self, data: Transcript) -> Result<()> {
         db::Database::store_transcript(self, data).await
+    }
+}
+
+/// A minimal, non-generic trait to allow submitting `ClosedChunk` tasks.
+/// This is used by event handlers (e.g., `Receiver`) to avoid carrying generics.
+pub trait SubmitClosedChunk: Send + Sync + 'static {
+    fn submit_chunk(&self, chunk: ClosedChunk) -> Result<()>;
+}
+
+impl<T, D> SubmitClosedChunk for TranscribePool<T, D>
+where
+    T: TranscriberTrait + 'static,
+    D: TranscriptStore,
+{
+    fn submit_chunk(&self, chunk: ClosedChunk) -> Result<()> {
+        // Delegate to the pool's submit() which is non-blocking (try_send)
+        TranscribePool::<T, D>::submit(self, chunk)
     }
 }
 
@@ -32,7 +46,7 @@ where
     T: TranscriberTrait + 'static,
     D: TranscriptStore,
 {
-    tx: std::sync::mpsc::SyncSender<Msg>,
+    tx: std::sync::mpsc::Sender<Msg>,
     rx: Arc<Mutex<std::sync::mpsc::Receiver<Msg>>>,
     workers: Mutex<Vec<std::thread::JoinHandle<()>>>,
     _marker: std::marker::PhantomData<(T, D)>,
@@ -45,11 +59,13 @@ where
 {
     /// Create a new pool
     /// - workers: number of worker threads
-    /// - capacity: bounded queue capacity
+    /// - capacity: (deprecated) previously used for bounded queues; now unbounded queue is used so this value is ignored
     /// - transcriber: cloned into each worker
     /// - db: Arc to database clone per worker
     pub fn new(workers: usize, capacity: usize, transcriber: T, db: Arc<D>) -> Arc<Self> {
-        let (tx, rx_inner) = std::sync::mpsc::sync_channel::<Msg>(capacity);
+        // Use an unbounded channel so submissions never get rejected; callers won't block.
+        // This trades memory safety for guaranteed queuing. Consider adding backpressure later if needed.
+        let (tx, rx_inner) = std::sync::mpsc::channel::<Msg>();
         let rx = Arc::new(Mutex::new(rx_inner));
 
         let mut worker_handles = Vec::with_capacity(workers);
@@ -139,11 +155,11 @@ where
         })
     }
 
-    /// Submit a ClosedChunk for transcription. Non-blocking; returns Err if the queue is full.
+    /// Submit a ClosedChunk for transcription. Always queues unless the channel is disconnected.
     pub fn submit(&self, chunk: ClosedChunk) -> Result<()> {
         self.tx
-            .try_send(Msg::Task(chunk))
-            .map_err(|e| crate::error::Error::Message(format!("queue full or disconnected: {e}")))
+            .send(Msg::Task(chunk))
+            .map_err(|e| crate::error::Error::Message(format!("queue disconnected: {e}")))
     }
 
     /// Clean shutdown: send Shutdown to each worker and join.
@@ -170,13 +186,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_trait::async_trait;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::{
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
 
     #[derive(Clone, Default)]
     struct FakeTranscriber;
 
-    #[async_trait]
     impl TranscriberTrait for FakeTranscriber {
         async fn transcribe_file_text<P: AsRef<std::path::Path> + Send>(
             &self,
@@ -200,7 +218,6 @@ mod tests {
         }
     }
 
-    #[async_trait]
     impl TranscriptStore for FakeDb {
         async fn store_transcript(&self, data: Transcript) -> Result<()> {
             self.count.fetch_add(1, Ordering::SeqCst);
@@ -250,18 +267,22 @@ mod tests {
     }
 
     #[test]
-    fn rejects_when_full() {
+    fn queues_even_with_no_workers() {
         let transcriber = FakeTranscriber::default();
         let db = Arc::new(FakeDb::new());
-        // No workers to drain the queue; capacity = 1
-        let pool = TranscribePool::<FakeTranscriber, FakeDb>::new(0, 1, transcriber, db);
+        // No workers; unbounded queue should still accept submissions
+        let pool = TranscribePool::<FakeTranscriber, FakeDb>::new(0, 1, transcriber, db.clone());
 
-        // First submit ok
+        // Multiple submits should succeed
         pool.submit(make_chunk(1)).expect("first submit ok");
-        // Second should fail due to full queue
-        assert!(pool.submit(make_chunk(2)).is_err());
+        pool.submit(make_chunk(2)).expect("second submit ok");
+        pool.submit(make_chunk(3)).expect("third submit ok");
 
-        // Shutdown (no workers)
+        // Shutdown (no workers); nothing processed
         pool.shutdown();
+
+        // Ensure DB has not been written to since there are no workers
+        let items = db.items.lock().unwrap();
+        assert!(items.is_empty());
     }
 }
