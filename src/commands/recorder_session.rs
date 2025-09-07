@@ -21,6 +21,7 @@ pub trait SampleSinkFactory: Send + Sync {
         username: &str,
         sample_rate: u32,
         channels: u16,
+        started_at: u64,
     ) -> Arc<dyn SampleSink>;
 
     fn create_main_sink(
@@ -112,12 +113,19 @@ impl RecorderSession {
             return h.clone();
         }
 
+        // Compute started_at once when opening a new chunk
+        let started_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+
         let sink = self.sink_factory.create_user_sink(
             &self.root_dir,
             *user,
             username,
             self.sample_rate,
             self.channels,
+            started_at,
         );
         self.tracks.insert(*user, sink.clone());
         sink
@@ -188,6 +196,22 @@ fn sanitize(s: &str) -> String {
         .collect()
 }
 
+/// Computes a deterministic filename for a user's audio file
+/// Format: user_{id}_{sanitized_username}_{started_at}.wav
+fn compute_user_filename(
+    root_dir: &Path,
+    user_id: UserId,
+    username: &str,
+    started_at: u64,
+) -> PathBuf {
+    let sanitized_username = sanitize(username);
+    let filename = format!(
+        "user_{}_{}_{}.wav",
+        user_id.0, sanitized_username, started_at
+    );
+    root_dir.join(filename)
+}
+
 // =============================
 // Production sink implementation
 // =============================
@@ -202,17 +226,9 @@ impl SampleSinkFactory for WavSinkFactory {
         username: &str,
         sample_rate: u32,
         channels: u16,
+        started_at: u64,
     ) -> Arc<dyn SampleSink> {
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let filename = if username.is_empty() {
-            format!("user_{}_{}.wav", user.0, ts)
-        } else {
-            format!("user_{}_{}_{}.wav", user.0, sanitize(username), ts)
-        };
-        let path = root_dir.join(filename);
+        let path = compute_user_filename(root_dir, user, username, started_at);
         ThreadedWavSink::new(path, sample_rate, channels)
     }
 
@@ -305,8 +321,8 @@ mod tests {
             .returning(move |_, _, _| main_sink.clone());
         factory
             .expect_create_user_sink()
-            .withf(move |_, u, name, _, _| *u == user && name == "alice")
-            .returning(move |_, _, _, _, _| user_sink.clone());
+            .withf(move |_, u, name, _, _, _| *u == user && name == "alice")
+            .returning(move |_, _, _, _, _, _| user_sink.clone());
 
         let session = RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory));
         session.map_ssrc(42, user, "alice");
@@ -346,7 +362,7 @@ mod tests {
         factory
             .expect_create_user_sink()
             .times(2)
-            .returning(move |_, _, _, _, _| {
+            .returning(move |_, _, _, _, _, _| {
                 // Return clones so session can hold independent Arcs (the same mock)
                 user_sink_clone1.clone()
             });
@@ -387,12 +403,32 @@ mod tests {
         factory
             .expect_create_user_sink()
             .times(1)
-            .returning(move |_, _, _, _, _| user_sink.clone());
+            .returning(move |_, _, _, _, _, _| user_sink.clone());
 
         let session = RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory));
         session.map_ssrc(1, user, "u");
         session.push_samples_for_ssrc(1, &[1]);
 
         session.close_all();
+    }
+
+    #[test]
+    fn compute_user_filename_formats_deterministically() {
+        let root = PathBuf::from("/tmp/test_records");
+        let user_id = UserId(123);
+        let username = "test_user";
+        let started_at = 1234567890u64;
+        
+        let path = compute_user_filename(&root, user_id, username, started_at);
+        let expected = PathBuf::from("/tmp/test_records/user_123_test_user_1234567890.wav");
+        
+        assert_eq!(path, expected);
+        
+        // Test with special characters in username
+        let username_with_special = "test-user@example.com";
+        let path2 = compute_user_filename(&root, user_id, username_with_special, started_at);
+        let expected2 = PathBuf::from("/tmp/test_records/user_123_test_user_example_com_1234567890.wav");
+        
+        assert_eq!(path2, expected2);
     }
 }
