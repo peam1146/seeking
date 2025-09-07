@@ -8,14 +8,17 @@ use async_openai::{
     },
 };
 use std::path::Path;
+use async_trait::async_trait;
 
+#[derive(Clone)]
 pub struct OpenAIWhisperTranscriber {
     client: Client<OpenAIConfig>,
     model: String,
 }
 
-pub trait TranscriberTrait {
-    async fn transcribe_file_text<P: AsRef<Path>>(&self, path: P) -> Result<String>;
+#[async_trait]
+pub trait TranscriberTrait: Clone + Send + Sync {
+    async fn transcribe_file_text<P: AsRef<Path> + Send>(&self, path: P) -> Result<String>;
 }
 
 impl OpenAIWhisperTranscriber {
@@ -35,10 +38,11 @@ impl OpenAIWhisperTranscriber {
     }
 }
 
+#[async_trait]
 impl TranscriberTrait for OpenAIWhisperTranscriber {
     /// Transcribe a local audio file to plain text.
     /// Supports formats accepted by OpenAI Whisper (wav, mp3, m4a, mp4, webm, etc.).
-    async fn transcribe_file_text<P: AsRef<Path>>(&self, path: P) -> Result<String> {
+    async fn transcribe_file_text<P: AsRef<Path> + Send>(&self, path: P) -> Result<String> {
         let req = CreateTranscriptionRequestArgs::default()
             .file(path.as_ref())
             .model(&self.model)
@@ -50,6 +54,7 @@ impl TranscriberTrait for OpenAIWhisperTranscriber {
     }
 }
 
+#[derive(Clone)]
 pub struct OpenAIFileTranscriber {
     client: Client<OpenAIConfig>,
     model: String,
@@ -68,15 +73,16 @@ impl OpenAIFileTranscriber {
     }
 }
 
+#[async_trait]
 impl TranscriberTrait for OpenAIFileTranscriber {
     /// Transcribe a local audio file to plain text.
     /// Supports formats accepted by OpenAI Whisper (wav, mp3, m4a, mp4, webm, etc.).
-    async fn transcribe_file_text<P: AsRef<Path>>(&self, path: P) -> Result<String> {
+    async fn transcribe_file_text<P: AsRef<Path> + Send>(&self, path: P) -> Result<String> {
         // let req = CreateChatCompletionRequest::default()
         //     .model(&self.model)
         //     .response_format(AudioResponseFormat::Json)
         //     .build()?;
-
+        //
         // let resp = self.client.chat().create(request);
         // Ok(resp.text)
         todo!()

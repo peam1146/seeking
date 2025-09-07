@@ -17,4 +17,7 @@ pub enum Error {
 
     #[error("openai error: {0}")]
     OpenAI(#[from] async_openai::error::OpenAIError),
+
+    #[error("{0}")]
+    Message(String),
 }
