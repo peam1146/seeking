@@ -3,6 +3,7 @@ mod config;
 mod db;
 mod error;
 mod transcriber;
+mod transcribe_pool;
 use error::Result;
 
 use poise::serenity_prelude as serenity;

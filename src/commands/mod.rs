@@ -1,5 +1,6 @@
 mod receiver;
 mod recorder_session;
+pub use recorder_session::ClosedChunk;
 use std::sync::Arc;
 use std::{
     fs,
