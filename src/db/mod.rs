@@ -1,14 +1,16 @@
 use crate::error::Result;
 use serde::{Deserialize, Serialize};
-use surrealdb::{Surreal, engine::local::Mem};
+use surrealdb::{Surreal, engine::local::RocksDb};
 
+#[derive(Clone)]
 pub struct Database {
     pub client: Surreal<surrealdb::engine::local::Db>,
 }
 
 impl Database {
     pub async fn new() -> Result<Self> {
-        let client = Surreal::new::<Mem>(()).await?;
+        let client = Surreal::new::<RocksDb>("./seeking.db").await?;
+        client.use_ns("seeking").use_db("seeking").await?;
         Ok(Self { client: client })
     }
 
@@ -18,6 +20,15 @@ impl Database {
             .bind(("data", data))
             .await?;
         Ok(())
+    }
+
+    pub async fn get_transcripts(&self) -> Result<Vec<Transcript>> {
+        let mut res = self
+            .client
+            .query("SELECT * FROM transcript ORDER BY started_at DESC")
+            .await?;
+        let res: Vec<Transcript> = res.take(0)?;
+        Ok(res)
     }
 }
 

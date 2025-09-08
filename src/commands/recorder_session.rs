@@ -78,7 +78,7 @@ impl RecorderSession {
             channels,
             with_main_track,
             Arc::new(WavSinkFactory),
-            0, // Default guild_id
+            0,    // Default guild_id
             None, // Default channel_id
         )
     }
@@ -144,7 +144,7 @@ impl RecorderSession {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        
+
         let sink = self.sink_factory.create_user_sink(
             &self.root_dir,
             *user,
@@ -153,14 +153,14 @@ impl RecorderSession {
             self.channels,
             started_at,
         );
-        
+
         let path = compute_filename(&self.root_dir, *user, username, started_at);
         let track_meta = TrackMeta {
             path,
             username: username.to_string(),
             started_at,
         };
-        
+
         self.current_tracks.insert(*user, track_meta);
         self.tracks.insert(*user, sink.clone());
         sink
@@ -213,7 +213,7 @@ impl RecorderSession {
         } else {
             false
         };
-        
+
         // If we had a track for this user, create and return a ClosedChunk
         if sink_removed {
             if let Some((_, track_meta)) = self.current_tracks.remove(&user) {
@@ -221,7 +221,7 @@ impl RecorderSession {
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_secs();
-                
+
                 return Some(ClosedChunk {
                     guild_id: self.guild_id,
                     channel_id: self.channel_id,
@@ -233,26 +233,26 @@ impl RecorderSession {
                 });
             }
         }
-        
+
         None
     }
-    
+
     pub fn on_tick_collect(&self) -> Vec<ClosedChunk> {
         let timeout = Duration::from_millis(self.silence_timeout_ms.load(Ordering::SeqCst));
         if timeout.is_zero() {
             return vec![];
         }
-        
+
         let now = Instant::now();
         let mut to_close: Vec<UserId> = Vec::new();
-        
+
         for entry in self.last_activity.iter() {
             let last = *entry.value();
             if now.duration_since(last) >= timeout {
                 to_close.push(*entry.key());
             }
         }
-        
+
         let mut closed_chunks = Vec::new();
         for uid in to_close {
             if let Some(chunk) = self.close_user_collect(uid) {
@@ -260,29 +260,29 @@ impl RecorderSession {
             }
             let _ = self.last_activity.remove(&uid);
         }
-        
+
         closed_chunks
     }
-    
+
     pub fn close_all_collect(&self) -> Vec<ClosedChunk> {
         // Collect all current track metadata before removing tracks
         let user_ids: Vec<_> = self.current_tracks.iter().map(|e| *e.key()).collect();
-        
+
         let mut closed_chunks = Vec::new();
         for user_id in user_ids {
             if let Some(chunk) = self.close_user_collect(user_id) {
                 closed_chunks.push(chunk);
             }
         }
-        
+
         // Close main sink if it exists
         if let Some(sink) = &self.main_sink {
             sink.close();
         }
-        
+
         closed_chunks
     }
-    
+
     pub fn close_user(&self, user: UserId) {
         self.close_user_collect(user);
     }
@@ -304,7 +304,10 @@ fn compute_filename(root_dir: &Path, user_id: UserId, username: &str, started_at
     let filename = if username.is_empty() {
         format!("user_{}_{}.wav", user_id.0, started_at)
     } else {
-        format!("user_{}_{}_{}.wav", user_id.0, sanitized_username, started_at)
+        format!(
+            "user_{}_{}_{}.wav",
+            user_id.0, sanitized_username, started_at
+        )
     };
     root_dir.join(filename)
 }
@@ -421,7 +424,8 @@ mod tests {
             .withf(move |_, u, name, _, _, _| *u == user && name == "alice")
             .returning(move |_, _, _, _, _, _| user_sink.clone());
 
-        let session = RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory), 0, None);
+        let session =
+            RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory), 0, None);
         session.map_ssrc(42, user, "alice");
 
         session.push_samples_for_ssrc(42, &[1, 2, 3]);
@@ -464,7 +468,8 @@ mod tests {
                 user_sink_clone1.clone()
             });
 
-        let session = RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory), 0, None);
+        let session =
+            RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory), 0, None);
         session.map_ssrc(7, user, "alice");
 
         // First write uses first sink
@@ -502,27 +507,28 @@ mod tests {
             .times(1)
             .returning(move |_, _, _, _, _, _| user_sink.clone());
 
-        let session = RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory), 0, None);
+        let session =
+            RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory), 0, None);
         session.map_ssrc(1, user, "u");
         session.push_samples_for_ssrc(1, &[1]);
 
         session.close_all();
     }
-    
+
     #[test]
     fn track_meta_is_set_on_open() {
         let root = PathBuf::from("/tmp/test_records");
         let user = make_user_id(123);
-        
+
         let mut mock_user_sink = MockSampleSink::new();
         mock_user_sink.expect_send().return_const(());
         mock_user_sink.expect_close().return_const(());
         let user_sink: Arc<dyn SampleSink> = Arc::new(mock_user_sink);
-        
+
         let mut mock_main_sink = MockSampleSink::new();
         mock_main_sink.expect_send().return_const(());
         let main_sink: Arc<dyn SampleSink> = Arc::new(mock_main_sink);
-        
+
         let mut factory = MockSampleSinkFactory::new();
         factory
             .expect_create_main_sink()
@@ -530,13 +536,21 @@ mod tests {
         factory
             .expect_create_user_sink()
             .returning(move |_, _, _, _, _, _| user_sink.clone());
-        
-        let session = RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory), 12345, Some(67890));
+
+        let session = RecorderSession::new_with_factory(
+            root,
+            48_000,
+            1,
+            true,
+            Arc::new(factory),
+            12345,
+            Some(67890),
+        );
         session.map_ssrc(42, user, "alice");
-        
+
         // This should create a track and set TrackMeta
         session.push_samples_for_ssrc(42, &[1, 2, 3]);
-        
+
         // Check that TrackMeta was set
         assert!(session.current_tracks.contains_key(&user));
         if let Some(track_meta) = session.current_tracks.get(&user) {
@@ -544,21 +558,21 @@ mod tests {
             assert!(track_meta.started_at > 0);
         }
     }
-    
+
     #[test]
     fn close_user_collect_returns_correct_chunk() {
         let root = PathBuf::from("/tmp/test_records");
         let user = make_user_id(123);
-        
+
         let mut mock_user_sink = MockSampleSink::new();
         mock_user_sink.expect_send().return_const(());
         mock_user_sink.expect_close().return_const(());
         let user_sink: Arc<dyn SampleSink> = Arc::new(mock_user_sink);
-        
+
         let mut mock_main_sink = MockSampleSink::new();
         mock_main_sink.expect_send().return_const(());
         let main_sink: Arc<dyn SampleSink> = Arc::new(mock_main_sink);
-        
+
         let mut factory = MockSampleSinkFactory::new();
         factory
             .expect_create_main_sink()
@@ -566,16 +580,24 @@ mod tests {
         factory
             .expect_create_user_sink()
             .returning(move |_, _, _, _, _, _| user_sink.clone());
-        
-        let session = RecorderSession::new_with_factory(root.clone(), 48_000, 1, true, Arc::new(factory), 12345, Some(67890));
+
+        let session = RecorderSession::new_with_factory(
+            root.clone(),
+            48_000,
+            1,
+            true,
+            Arc::new(factory),
+            12345,
+            Some(67890),
+        );
         session.map_ssrc(42, user, "alice");
-        
+
         // Create a track
         session.push_samples_for_ssrc(42, &[1, 2, 3]);
-        
+
         // Close the user and collect the chunk
         let chunk = session.close_user_collect(user);
-        
+
         assert!(chunk.is_some());
         let chunk = chunk.unwrap();
         assert_eq!(chunk.guild_id, 12345);
@@ -584,31 +606,31 @@ mod tests {
         assert_eq!(chunk.username, "alice");
         assert!(chunk.started_at > 0);
         assert!(chunk.ended_at >= chunk.started_at);
-        
+
         // Check that the track was removed from current_tracks
         assert!(!session.current_tracks.contains_key(&user));
     }
-    
+
     #[test]
     fn on_tick_collect_returns_silent_chunks() {
         let root = PathBuf::from("/tmp/test_records");
         let user1 = make_user_id(123);
         let user2 = make_user_id(456);
-        
+
         let mut mock_user_sink1 = MockSampleSink::new();
         mock_user_sink1.expect_send().return_const(());
         mock_user_sink1.expect_close().return_const(());
         let user_sink1: Arc<dyn SampleSink> = Arc::new(mock_user_sink1);
-        
+
         let mut mock_user_sink2 = MockSampleSink::new();
         mock_user_sink2.expect_send().return_const(());
         mock_user_sink2.expect_close().return_const(());
         let user_sink2: Arc<dyn SampleSink> = Arc::new(mock_user_sink2);
-        
+
         let mut mock_main_sink = MockSampleSink::new();
         mock_main_sink.expect_send().return_const(());
         let main_sink: Arc<dyn SampleSink> = Arc::new(mock_main_sink);
-        
+
         let mut factory = MockSampleSinkFactory::new();
         factory
             .expect_create_main_sink()
@@ -623,27 +645,35 @@ mod tests {
             .expect_create_user_sink()
             .withf(move |_, u, _, _, _, _| u.0 == 456)
             .returning(move |_, _, _, _, _, _| user_sink2_clone.clone());
-        
-        let session = RecorderSession::new_with_factory(root, 48_000, 1, true, Arc::new(factory), 12345, Some(67890));
+
+        let session = RecorderSession::new_with_factory(
+            root,
+            48_000,
+            1,
+            true,
+            Arc::new(factory),
+            12345,
+            Some(67890),
+        );
         session.map_ssrc(42, user1, "alice");
         session.map_ssrc(43, user2, "bob");
-        
+
         // Create tracks for both users
         session.push_samples_for_ssrc(42, &[1, 2, 3]);
         session.push_samples_for_ssrc(43, &[4, 5, 6]);
-        
+
         // Set a very short timeout for testing
         session.silence_timeout_ms.store(1, Ordering::SeqCst);
-        
+
         // Wait a bit to simulate silence
         std::thread::sleep(Duration::from_millis(5));
-        
+
         // Only call on_tick_collect, not on_tick (to avoid interference)
         let chunks = session.on_tick_collect();
-        
+
         // Both users should be collected due to silence
         assert_eq!(chunks.len(), 2);
-        
+
         // Check that the tracks were removed from current_tracks
         assert!(!session.current_tracks.contains_key(&user1));
         assert!(!session.current_tracks.contains_key(&user2));

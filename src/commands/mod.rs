@@ -1,5 +1,6 @@
 mod receiver;
 mod recorder_session;
+
 pub use recorder_session::ClosedChunk;
 use std::sync::Arc;
 use std::{
@@ -18,18 +19,16 @@ use serenity::prelude::Mentionable;
 use serenity::model::id::GuildId;
 use songbird::CoreEvent;
 
-use crate::db;
-
 pub struct Data {
     recorder_sessions: DashMap<GuildId, Arc<recorder_session::RecorderSession>>,
-    db: db::Database,
+    pool: Arc<dyn crate::transcribe_pool::SubmitClosedChunk>,
 }
 
 impl Data {
-    pub fn new(db: db::Database) -> Self {
+    pub fn new(pool: Arc<dyn crate::transcribe_pool::SubmitClosedChunk>) -> Self {
         Self {
             recorder_sessions: DashMap::new(),
-            db,
+            pool,
         }
     }
 }
@@ -83,7 +82,11 @@ pub async fn join(ctx: PoiseContext<'_>) -> PoiseResult<()> {
         let handler_lock = manager.get_or_insert(guild_id);
         let mut handler = handler_lock.lock().await;
 
-        let evt_receiver = Receiver::new(session.clone(), ctx.serenity_context().clone());
+        let evt_receiver = Receiver::new_with_pool(
+            session.clone(),
+            ctx.serenity_context().clone(),
+            ctx.data().pool.clone(),
+        );
 
         handler.add_global_event(CoreEvent::SpeakingStateUpdate.into(), evt_receiver.clone());
         handler.add_global_event(CoreEvent::ClientDisconnect.into(), evt_receiver.clone());

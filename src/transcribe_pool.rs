@@ -47,8 +47,6 @@ where
     D: TranscriptStore,
 {
     tx: std::sync::mpsc::Sender<Msg>,
-    rx: Arc<Mutex<std::sync::mpsc::Receiver<Msg>>>,
-    workers: Mutex<Vec<std::thread::JoinHandle<()>>>,
     _marker: std::marker::PhantomData<(T, D)>,
 }
 
@@ -59,10 +57,9 @@ where
 {
     /// Create a new pool
     /// - workers: number of worker threads
-    /// - capacity: (deprecated) previously used for bounded queues; now unbounded queue is used so this value is ignored
     /// - transcriber: cloned into each worker
     /// - db: Arc to database clone per worker
-    pub fn new(workers: usize, capacity: usize, transcriber: T, db: Arc<D>) -> Arc<Self> {
+    pub fn new(workers: usize, transcriber: T, db: Arc<D>) -> Arc<Self> {
         // Use an unbounded channel so submissions never get rejected; callers won't block.
         // This trades memory safety for guaranteed queuing. Consider adding backpressure later if needed.
         let (tx, rx_inner) = std::sync::mpsc::channel::<Msg>();
@@ -102,6 +99,7 @@ where
                             let fut = async move {
                                 match transcriber_ref.transcribe_file_text(&chunk.path).await {
                                     Ok(text) => {
+                                        tracing::info!(worker = idx, path = %path_for_async, text = %text, "Transcribed");
                                         let record = Transcript {
                                             guild_id: chunk.guild_id,
                                             channel_id: chunk.channel_id,
@@ -149,8 +147,6 @@ where
 
         Arc::new(Self {
             tx,
-            rx: rx.clone(), // Keep a clone of the channel Receiver in the pool
-            workers: Mutex::new(worker_handles),
             _marker: std::marker::PhantomData,
         })
     }
@@ -160,22 +156,6 @@ where
         self.tx
             .send(Msg::Task(chunk))
             .map_err(|e| crate::error::Error::Message(format!("queue disconnected: {e}")))
-    }
-
-    /// Clean shutdown: send Shutdown to each worker and join.
-    pub fn shutdown(self: Arc<Self>) {
-        // Send shutdown to each worker
-        let worker_count = self.workers.lock().unwrap().len();
-        for _ in 0..worker_count {
-            let _ = self.tx.send(Msg::Shutdown);
-        }
-        // Take handles and join
-        let mut guard = self.workers.lock().unwrap();
-        let handles: Vec<std::thread::JoinHandle<()>> = std::mem::take(&mut *guard);
-        drop(guard);
-        for h in handles {
-            let _ = h.join();
-        }
     }
 }
 
@@ -237,49 +217,17 @@ mod tests {
             path: PathBuf::from(format!("/tmp/f{i}.wav")),
         }
     }
-
-    #[test]
-    fn processes_tasks_with_capacity_and_shutdown() {
-        let transcriber = FakeTranscriber::default();
-        let db = Arc::new(FakeDb::new());
-
-        // Single worker to make ordering deterministic
-        let pool = TranscribePool::<FakeTranscriber, FakeDb>::new(1, 2, transcriber, db.clone());
-
-        // Submit within capacity
-        pool.submit(make_chunk(1)).unwrap();
-        pool.submit(make_chunk(2)).unwrap();
-
-        // This third submit may fail if capacity still full; allow worker to dequeue at least one
-        std::thread::sleep(Duration::from_millis(10));
-        let _ = pool.submit(make_chunk(3));
-
-        // Shutdown and join
-        pool.shutdown();
-
-        // Verify items processed in order for single worker
-        let items = db.items.lock().unwrap().clone();
-        assert!(!items.is_empty());
-        for (idx, t) in items.iter().enumerate() {
-            assert_eq!(t.user_id as usize, idx + 1);
-            assert!(t.text.starts_with("TX:"));
-        }
-    }
-
     #[test]
     fn queues_even_with_no_workers() {
         let transcriber = FakeTranscriber::default();
         let db = Arc::new(FakeDb::new());
         // No workers; unbounded queue should still accept submissions
-        let pool = TranscribePool::<FakeTranscriber, FakeDb>::new(0, 1, transcriber, db.clone());
+        let pool = TranscribePool::<FakeTranscriber, FakeDb>::new(0, transcriber, db.clone());
 
         // Multiple submits should succeed
         pool.submit(make_chunk(1)).expect("first submit ok");
         pool.submit(make_chunk(2)).expect("second submit ok");
         pool.submit(make_chunk(3)).expect("third submit ok");
-
-        // Shutdown (no workers); nothing processed
-        pool.shutdown();
 
         // Ensure DB has not been written to since there are no workers
         let items = db.items.lock().unwrap();

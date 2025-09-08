@@ -2,8 +2,8 @@ mod commands;
 mod config;
 mod db;
 mod error;
-mod transcriber;
 mod transcribe_pool;
+mod transcriber;
 use error::Result;
 
 use poise::serenity_prelude as serenity;
@@ -20,7 +20,14 @@ use songbird::{
     driver::{Channels, DecodeMode, SampleRate},
 };
 
-use crate::commands::{join, leave, ping, register};
+use crate::transcribe_pool::TranscribePool;
+use crate::transcriber::OpenAIWhisperTranscriber;
+use crate::{
+    commands::{join, leave, ping, register},
+    transcriber::OpenAIFileTranscriber,
+};
+use std::sync::Arc;
+
 struct Handler;
 
 #[async_trait]
@@ -50,7 +57,20 @@ async fn main() -> Result<()> {
         .setup(|ctx, _ready, framework| {
             Box::pin(async move {
                 poise::builtins::register_globally(ctx, &framework.options().commands).await?;
-                Ok(commands::Data::new(db::Database::new().await?))
+
+                // Create transcriber from API key
+                let api_key = config.openai.api_key.clone();
+                // let transcriber = OpenAIWhisperTranscriber::from_api_key(&api_key);
+                let transcriber = OpenAIFileTranscriber::from_api_key(&api_key);
+                // let transcriber = MockTranscriber::default();
+
+                // Initialize DB
+                let db = Arc::new(db::Database::new().await?);
+
+                // Create pool with reasonable defaults (2-4 workers, 100 capacity)
+                let pool = TranscribePool::new(2, transcriber, db.clone());
+
+                Ok(commands::Data::new(pool))
             })
         })
         .build();
@@ -76,4 +96,29 @@ async fn main() -> Result<()> {
     client.start().await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::db;
+    use chrono::{FixedOffset, TimeZone, Utc};
+    #[tokio::test]
+    async fn get_transcribe() {
+        let db = db::Database::new().await.unwrap();
+        let transcripts = db.get_transcripts().await.unwrap();
+        for transcript in transcripts.iter() {
+            let dt_utc = Utc
+                .timestamp_opt(transcript.started_at, 0)
+                .single()
+                .unwrap();
+            let bangkok = FixedOffset::east_opt(7 * 3600).unwrap();
+            let local_dt = dt_utc.with_timezone(&bangkok);
+            println!(
+                "{} {}: {}",
+                transcript.username,
+                local_dt.format("%Y-%m-%d %H:%M"),
+                transcript.text
+            );
+        }
+    }
 }

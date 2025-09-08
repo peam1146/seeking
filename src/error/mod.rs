@@ -20,4 +20,7 @@ pub enum Error {
 
     #[error("{0}")]
     Message(String),
+
+    #[error("io error: {0}")]
+    IoError(#[from] std::io::Error),
 }

@@ -13,12 +13,14 @@ use songbird::{
 };
 
 use crate::commands::recorder_session::RecorderSession;
+use crate::transcribe_pool::SubmitClosedChunk;
 
 #[derive(Clone)]
 pub struct Receiver {
     session: Arc<RecorderSession>,
     last_tick_was_empty: Arc<AtomicBool>,
     serenity_context: serenity::Context,
+    pool: Option<Arc<dyn SubmitClosedChunk>>, // Optional to allow wiring in a later task
 }
 
 impl Receiver {
@@ -27,6 +29,20 @@ impl Receiver {
             session,
             last_tick_was_empty: Arc::new(AtomicBool::new(true)),
             serenity_context,
+            pool: None,
+        }
+    }
+
+    pub fn new_with_pool(
+        session: Arc<RecorderSession>,
+        serenity_context: serenity::Context,
+        pool: Arc<dyn SubmitClosedChunk>,
+    ) -> Self {
+        Self {
+            session,
+            last_tick_was_empty: Arc::new(AtomicBool::new(true)),
+            serenity_context,
+            pool: Some(pool),
         }
     }
 }
@@ -81,8 +97,30 @@ impl VoiceEventHandler for Receiver {
                 }
             }
             Ctx::VoiceTick(tick) => {
-                // Rotate user files that have been silent too long.
-                self.session.on_tick();
+                // Rotate user files that have been silent too long and collect closed chunks.
+                let chunks = self.session.on_tick_collect();
+                if !chunks.is_empty() {
+                    for chunk in chunks {
+                        if let Some(pool) = &self.pool {
+                            let path_display = chunk.path.display().to_string();
+                            let guild_id = chunk.guild_id;
+                            let user_id = chunk.user_id;
+                            if let Err(e) = pool.submit_chunk(chunk) {
+                                tracing::warn!(
+                                    guild_id = guild_id,
+                                    user_id = user_id,
+                                    path = %path_display,
+                                    error = %e,
+                                    "Transcribe pool submit failed (tick)"
+                                );
+                            }
+                        } else {
+                            tracing::debug!(
+                                "No transcribe pool configured; dropping closed chunk on tick"
+                            );
+                        }
+                    }
+                }
                 let speaking = tick.speaking.len();
                 let total_participants = tick.speaking.len() + tick.silent.len();
                 let last_tick_was_empty = self.last_tick_was_empty.load(Ordering::SeqCst);
@@ -97,16 +135,58 @@ impl VoiceEventHandler for Receiver {
                     // Forward samples to session per-SSRC.
                     for (ssrc, data) in &tick.speaking {
                         if let Some(decoded_voice) = data.decoded_voice.as_ref() {
+                            tracing::info!("decoded_voice len: {}", decoded_voice.len());
                             self.session.push_samples_for_ssrc(*ssrc, decoded_voice);
                         }
                     }
                 }
             }
             Ctx::ClientDisconnect(ClientDisconnect { user_id, .. }) => {
-                self.session.close_user(*user_id);
+                // Close and collect this user's chunk and submit to pool.
+                if let Some(chunk) = self.session.close_user_collect(*user_id) {
+                    if let Some(pool) = &self.pool {
+                        let path_display = chunk.path.display().to_string();
+                        let guild_id = chunk.guild_id;
+                        let uid = chunk.user_id;
+                        if let Err(e) = pool.submit_chunk(chunk) {
+                            tracing::warn!(
+                                guild_id = guild_id,
+                                user_id = uid,
+                                path = %path_display,
+                                error = %e,
+                                "Transcribe pool submit failed (client disconnect)"
+                            );
+                        }
+                    } else {
+                        tracing::debug!(
+                            "No transcribe pool configured; dropping closed chunk on client disconnect"
+                        );
+                    }
+                }
             }
             Ctx::DriverDisconnect(DisconnectData { .. }) => {
-                self.session.close_all();
+                // Close all and submit all resulting chunks to pool.
+                let chunks = self.session.close_all_collect();
+                for chunk in chunks {
+                    if let Some(pool) = &self.pool {
+                        let path_display = chunk.path.display().to_string();
+                        let guild_id = chunk.guild_id;
+                        let uid = chunk.user_id;
+                        if let Err(e) = pool.submit_chunk(chunk) {
+                            tracing::warn!(
+                                guild_id = guild_id,
+                                user_id = uid,
+                                path = %path_display,
+                                error = %e,
+                                "Transcribe pool submit failed (driver disconnect)"
+                            );
+                        }
+                    } else {
+                        tracing::debug!(
+                            "No transcribe pool configured; dropping closed chunks on driver disconnect"
+                        );
+                    }
+                }
             }
             _ => {
                 // We won't be registering this struct for any more event classes.
