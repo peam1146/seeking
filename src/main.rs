@@ -67,7 +67,7 @@ async fn main() -> Result<()> {
                 // Initialize DB
                 let db = Arc::new(db::Database::new().await?);
 
-                // Create pool with reasonable defaults (2-4 workers, 100 capacity)
+                // Create pool with reasonable defaults (2-4 workers)
                 let pool = TranscribePool::new(2, transcriber, db.clone());
 
                 Ok(commands::Data::new(pool))

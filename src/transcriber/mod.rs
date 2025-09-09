@@ -64,7 +64,7 @@ impl TranscriberTrait for OpenAIWhisperTranscriber {
     /// Supports formats accepted by OpenAI Whisper (wav, mp3, m4a, mp4, webm, etc.).
     async fn transcribe_file_text<P: AsRef<Path> + Send>(&self, path: P) -> Result<String> {
         let req = CreateTranscriptionRequestArgs::default()
-            .file(path.as_ref())
+            .file(&path)
             .model(&self.model)
             .response_format(AudioResponseFormat::Json)
             .build()?;
@@ -100,7 +100,7 @@ impl TranscriberTrait for OpenAIFileTranscriber {
     /// Transcribe a local audio file to plain text.
     /// Supports formats accepted by OpenAI Whisper (wav, mp3, m4a, mp4, webm, etc.).
     async fn transcribe_file_text<P: AsRef<Path> + Send>(&self, path: P) -> Result<String> {
-        let audio_data = tokio::fs::read(path).await?;
+        let audio_data = tokio::fs::read(&path).await?;
         let audio_base64 = base64::engine::general_purpose::STANDARD.encode(&audio_data);
         let chat_completion_request_message = [
             ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {

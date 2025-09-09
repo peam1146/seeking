@@ -67,7 +67,7 @@ where
 
         let mut worker_handles = Vec::with_capacity(workers);
         for idx in 0..workers {
-            let rx_cloned = rx.clone();
+            let rx_cloned: Arc<Mutex<std::sync::mpsc::Receiver<Msg>>> = rx.clone();
             let db_cloned = db.clone();
             let transcriber_cloned = transcriber.clone();
 
