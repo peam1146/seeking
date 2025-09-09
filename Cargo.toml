@@ -25,3 +25,7 @@ tracing-subscriber = "0.3.20"
 
 [dev-dependencies]
 mockall = "0.13"
+
+# [[bin]]
+# name = "text-exporter"
+# path = "src/tools/text_exporter.rs"

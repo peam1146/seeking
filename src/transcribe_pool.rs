@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::commands::ClosedChunk;
 use crate::db::{self, Transcript};
 use crate::error::Result;
-use crate::transcriber::TranscriberTrait;
+use crate::transcriber::{TranscribeContext, TranscriberTrait};
 
 /// Message types for TranscribePool workers
 enum Msg {
@@ -13,25 +13,43 @@ enum Msg {
     Shutdown,
 }
 
+#[serenity::async_trait]
 pub trait TranscriptStore: Send + Sync + 'static {
     async fn store_transcript(&self, data: Transcript) -> Result<()>;
+    async fn get_previous_transcripts(
+        &self,
+        guild_id: u64,
+        channel_id: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<Transcript>>;
 }
 
+#[serenity::async_trait]
 impl TranscriptStore for db::Database {
     async fn store_transcript(&self, data: Transcript) -> Result<()> {
         db::Database::store_transcript(self, data).await
+    }
+    async fn get_previous_transcripts(
+        &self,
+        guild_id: u64,
+        channel_id: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<Transcript>> {
+        db::Database::get_previous_transcripts(self, guild_id, channel_id, limit).await
     }
 }
 
 /// A minimal, non-generic trait to allow submitting `ClosedChunk` tasks.
 /// This is used by event handlers (e.g., `Receiver`) to avoid carrying generics.
+#[serenity::async_trait]
 pub trait SubmitClosedChunk: Send + Sync + 'static {
     fn submit_chunk(&self, chunk: ClosedChunk) -> Result<()>;
 }
 
+#[serenity::async_trait]
 impl<T, D> SubmitClosedChunk for TranscribePool<T, D>
 where
-    T: TranscriberTrait + 'static,
+    T: TranscriberTrait + Clone + 'static,
     D: TranscriptStore,
 {
     fn submit_chunk(&self, chunk: ClosedChunk) -> Result<()> {
@@ -43,7 +61,7 @@ where
 /// TranscribePool: multi-threaded pool consuming ClosedChunk tasks and writing results to DB
 pub struct TranscribePool<T, D>
 where
-    T: TranscriberTrait + 'static,
+    T: TranscriberTrait + Clone + 'static,
     D: TranscriptStore,
 {
     tx: std::sync::mpsc::Sender<Msg>,
@@ -52,7 +70,7 @@ where
 
 impl<T, D> TranscribePool<T, D>
 where
-    T: TranscriberTrait + 'static,
+    T: TranscriberTrait + Clone + 'static,
     D: TranscriptStore,
 {
     /// Create a new pool
@@ -97,7 +115,21 @@ where
                             let path_for_async = path_display.clone();
 
                             let fut = async move {
-                                match transcriber_ref.transcribe_file_text(&chunk.path).await {
+                                let transcribe_context = db_ref
+                                    .get_previous_transcripts(chunk.guild_id, chunk.channel_id, 10)
+                                    .await
+                                    .ok()
+                                    .map(move |t| TranscribeContext {
+                                        prev_transcripts: t
+                                            .iter()
+                                            .map(|t| t.text.clone())
+                                            .collect::<Vec<_>>(),
+                                        background: None,
+                                    });
+                                match transcriber_ref
+                                    .transcribe_file_text(&chunk.path, transcribe_context)
+                                    .await
+                                {
                                     Ok(text) => {
                                         tracing::info!(worker = idx, path = %path_for_async, text = %text, "Transcribed");
                                         let record = Transcript {
@@ -165,22 +197,25 @@ where
 
 #[cfg(test)]
 mod tests {
+    use crate::transcriber::TranscribeContext;
+
     use super::*;
     use std::{
         path::PathBuf,
         sync::atomic::{AtomicUsize, Ordering},
-        time::Duration,
     };
 
     #[derive(Clone, Default)]
     struct FakeTranscriber;
 
+    #[serenity::async_trait]
     impl TranscriberTrait for FakeTranscriber {
-        async fn transcribe_file_text<P: AsRef<std::path::Path> + Send>(
+        async fn transcribe_file_text(
             &self,
-            path: P,
+            path: &std::path::Path,
+            _context: Option<TranscribeContext>,
         ) -> Result<String> {
-            Ok(format!("TX:{}", path.as_ref().display()))
+            Ok(format!("TX:{}", path.display()))
         }
     }
 
@@ -198,11 +233,29 @@ mod tests {
         }
     }
 
+    #[serenity::async_trait]
     impl TranscriptStore for FakeDb {
         async fn store_transcript(&self, data: Transcript) -> Result<()> {
             self.count.fetch_add(1, Ordering::SeqCst);
             self.items.lock().unwrap().push(data);
             Ok(())
+        }
+
+        async fn get_previous_transcripts(
+            &self,
+            guild_id: u64,
+            channel_id: Option<u64>,
+            limit: usize,
+        ) -> Result<Vec<Transcript>> {
+            let items = self.items.lock().unwrap();
+            let mut res = items
+                .iter()
+                .filter(|t| t.guild_id == guild_id && t.channel_id == channel_id)
+                .take(limit)
+                .cloned()
+                .collect::<Vec<_>>();
+            res.reverse();
+            Ok(res)
         }
     }
 

@@ -24,7 +24,7 @@ use crate::transcribe_pool::TranscribePool;
 use crate::transcriber::OpenAIWhisperTranscriber;
 use crate::{
     commands::{join, leave, ping, register},
-    transcriber::OpenAIFileTranscriber,
+    transcriber::OpenAIChatTranscriber,
 };
 use std::sync::Arc;
 
@@ -60,8 +60,23 @@ async fn main() -> Result<()> {
 
                 // Create transcriber from API key
                 let api_key = config.openai.api_key.clone();
-                // let transcriber = OpenAIWhisperTranscriber::from_api_key(&api_key);
-                let transcriber = OpenAIFileTranscriber::from_api_key(&api_key);
+                let transcriber: Arc<dyn transcriber::TranscriberTrait> = match config
+                    .transcriber
+                    .kind
+                {
+                    config::TranscriberKind::Whisper => {
+                        Arc::new(OpenAIWhisperTranscriber::from_parts(
+                            &api_key,
+                            config.openai.base_url.as_deref(),
+                            &config.transcriber.model,
+                        ))
+                    }
+                    config::TranscriberKind::Chat => Arc::new(OpenAIChatTranscriber::from_parts(
+                        &api_key,
+                        config.openai.base_url.as_deref(),
+                        &config.transcriber.model,
+                    )),
+                };
                 // let transcriber = MockTranscriber::default();
 
                 // Initialize DB

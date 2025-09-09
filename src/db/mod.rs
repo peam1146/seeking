@@ -22,6 +22,23 @@ impl Database {
         Ok(())
     }
 
+    pub async fn get_previous_transcripts(
+        &self,
+        guild_id: u64,
+        channel_id: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<Transcript>> {
+        let mut res = self
+            .client
+            .query("SELECT * FROM transcript WHERE guild_id = $guild_id AND channel_id = $channel_id ORDER BY started_at DESC LIMIT $limit")
+            .bind(("guild_id", guild_id))
+            .bind(("channel_id", channel_id))
+            .bind(("limit", limit))
+            .await?;
+        let res: Vec<Transcript> = res.take(0)?;
+        Ok(res)
+    }
+
     pub async fn get_transcripts(&self) -> Result<Vec<Transcript>> {
         let mut res = self
             .client

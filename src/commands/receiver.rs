@@ -24,15 +24,6 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    pub fn new(session: Arc<RecorderSession>, serenity_context: serenity::Context) -> Self {
-        Self {
-            session,
-            last_tick_was_empty: Arc::new(AtomicBool::new(true)),
-            serenity_context,
-            pool: None,
-        }
-    }
-
     pub fn new_with_pool(
         session: Arc<RecorderSession>,
         serenity_context: serenity::Context,
@@ -122,7 +113,6 @@ impl VoiceEventHandler for Receiver {
                     }
                 }
                 let speaking = tick.speaking.len();
-                let total_participants = tick.speaking.len() + tick.silent.len();
                 let last_tick_was_empty = self.last_tick_was_empty.load(Ordering::SeqCst);
 
                 if speaking == 0 && !last_tick_was_empty {
@@ -130,12 +120,10 @@ impl VoiceEventHandler for Receiver {
                     self.last_tick_was_empty.store(true, Ordering::SeqCst);
                 } else if speaking != 0 {
                     self.last_tick_was_empty.store(false, Ordering::SeqCst);
-                    tracing::info!("Voice tick ({speaking}/{total_participants} live):");
 
                     // Forward samples to session per-SSRC.
                     for (ssrc, data) in &tick.speaking {
                         if let Some(decoded_voice) = data.decoded_voice.as_ref() {
-                            tracing::info!("decoded_voice len: {}", decoded_voice.len());
                             self.session.push_samples_for_ssrc(*ssrc, decoded_voice);
                         }
                     }

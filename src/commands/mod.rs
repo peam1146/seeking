@@ -69,8 +69,14 @@ pub async fn join(ctx: PoiseContext<'_>) -> PoiseResult<()> {
         .as_secs();
     let root_dir = PathBuf::from(format!("records/{}_{}", guild_id, ts));
     let _ = fs::create_dir_all(&root_dir);
-    let session = Arc::new(recorder_session::RecorderSession::new(
-        root_dir, 48_000, 1, true,
+    let session = Arc::new(recorder_session::RecorderSession::new_with_factory(
+        root_dir,
+        48_000,
+        1,
+        true,
+        Arc::new(recorder_session::WavSinkFactory),
+        guild_id.get(),
+        None,
     ));
     ctx.data()
         .recorder_sessions

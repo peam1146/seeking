@@ -7,11 +7,25 @@ pub use error::{Error, Result};
 pub struct AppConfig {
     pub discord_token: String,
     pub openai: OpenAIConfig,
+    pub transcriber: TranscriberConfig,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct OpenAIConfig {
     pub api_key: String,
+    pub base_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TranscriberConfig {
+    pub kind: TranscriberKind,
+    pub model: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub enum TranscriberKind {
+    Whisper,
+    Chat,
 }
 
 impl AppConfig {

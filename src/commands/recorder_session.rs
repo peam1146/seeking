@@ -316,7 +316,7 @@ fn compute_filename(root_dir: &Path, user_id: UserId, username: &str, started_at
 // Production sink implementation
 // =============================
 
-struct WavSinkFactory;
+pub struct WavSinkFactory;
 
 impl SampleSinkFactory for WavSinkFactory {
     fn create_user_sink(
