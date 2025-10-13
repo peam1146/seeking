@@ -1,6 +1,8 @@
+mod txt;
 use crate::error::Result;
 use serde::{Deserialize, Serialize};
 use surrealdb::{Surreal, engine::local::RocksDb};
+pub use txt::Txt;
 
 #[derive(Clone)]
 pub struct Database {
